@@ -1,4 +1,4 @@
-"""NEXUS HUB, version 4.0: bubble, tray, workspace and reminders."""
+"""NEXUS HUB, version 4.1: bubble, tray, workspace and reminders."""
 import os
 import signal
 import sys
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMainWindow, QMenu, QS
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import appearance
 from bridge import Bridge
+from quickmenu import QuickMenu
 from services import backup_service
 from services.project_service import ProjectService
 
@@ -27,7 +28,12 @@ INSTANCE = f"nexus-hub-{os.getuid()}"
 
 class Bubble(QWidget):
     clicked = Signal()
+    hovered = Signal()
+    pressed = Signal()
     unread = False
+
+    def enterEvent(self, event):
+        self.hovered.emit()
 
     def __init__(self):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -56,6 +62,7 @@ class Bubble(QWidget):
             painter.drawEllipse(self.width() - 18, 2, 16, 16)
 
     def mousePressEvent(self, event):
+        self.pressed.emit()  # closes the quick menu before a drag
         if event.button() == Qt.LeftButton:
             self.press = event.globalPosition().toPoint()
             self.offset = self.press - self.pos()
@@ -169,6 +176,19 @@ def main():
         socket.waitForReadyRead(500)
         capture() if bytes(socket.readAll()) == b"capture" else open_workspace()
 
+    quick = QuickMenu(bubble, lambda: workspace.bridge.study)
+
+    def go(page):
+        if page == "capture":
+            capture()
+            return
+        open_workspace()
+        workspace.view.page().runJavaScript(f"location.hash = '{page}'")
+
+    quick.chosen.connect(go)
+    bubble.hovered.connect(quick.open_menu)
+    bubble.pressed.connect(quick.close_menu)
+
     server.newConnection.connect(incoming)  # a second launch talks to this one
     if "--capture" in sys.argv:
         QTimer.singleShot(1500, capture)
@@ -193,7 +213,6 @@ def main():
             bubble.setWindowFlag(Qt.WindowStaysOnTopHint, on_top)
             bubble.setVisible(visible)
         bubble.update()
-        bubble.setToolTip("Open " + look["hub_name"])
         icon = QIcon(appearance.icon_pixmap())
         app.setWindowIcon(icon)
         tray.setIcon(icon)
